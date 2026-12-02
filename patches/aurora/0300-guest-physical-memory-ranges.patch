@@ -10,10 +10,10 @@ NW4R g3d's shape display lists set their vertex arrays this way and EGG calls li
 FIFO: without it every g3d model is invisible.
 
 diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
-index 8ec5b00..20335be 100644
+index 439b383..c252b99 100644
 --- a/include/dolphin/gx/GXAurora.h
 +++ b/include/dolphin/gx/GXAurora.h
-@@ -236,6 +236,20 @@ u32 GXGetAuroraAccuracy();
+@@ -238,6 +238,20 @@ u32 GXGetAuroraAccuracy();
  #define GX_AURORA_TEXGEN_BEYOND_TEXCOORD0 2
  void GXSetAuroraTexGenBeyondCount(u32 mode);
  
@@ -56,7 +56,7 @@ index d4a8960..7dce6bd 100644
  void GXSetViewportRender(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {
    GX_WRITE_AURORA(GX_AURORA_LOAD_VIEWPORT_RENDER);
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index daee721..77f5698 100644
+index 84f93a1..d94d975 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
 @@ -629,8 +629,25 @@ ProcessResult process(const u8* data, u32 size, u64 streamBase) noexcept {
@@ -87,19 +87,19 @@ index daee721..77f5698 100644
      }
  
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
-index 62113ea..80b9b87 100644
+index be5bc2a..55fb5b5 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
 @@ -35,6 +35,7 @@ GXState g_gxState{};
  std::atomic<u32> g_accuracyFlags{GX_AURORA_ACCURACY_INT_TEV | GX_AURORA_ACCURACY_EFB_DEPTH};
  u8 g_drawEfbBlend6 = 0;
- std::atomic<u32> g_texGenBeyondCount{GX_AURORA_TEXGEN_BEYOND_GENERATE};
+ std::atomic<u32> g_texGenBeyondCount{GX_AURORA_TEXGEN_BEYOND_TEXCOORD0};
 +PhysRange g_physRanges[4]{};
  wgpu::BindGroup g_emptyTextureBindGroup;
  
  namespace {
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
-index 28775c7..d2dfcf8 100644
+index 60f3a86..bdd37c8 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -457,6 +457,25 @@ struct GXState {

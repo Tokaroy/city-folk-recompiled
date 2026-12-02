@@ -56,6 +56,14 @@ thumbnail (mip tail up to 64x64) in memory for instant pop-in; PNGs have none. T
 in the log (every 60 s) have a `texture packs:` line: registrations, replacements on the GPU and
 their MB against the budget, pending loads, failed files, texture loads replaced, dump counts.
 
+Publishing one is budgeted too (Aurora patch **0248**, from LM 1.1.7): a decoded replacement is
+uploaded at the end of a frame within 12 MB, so a large one (a 4K texture is 21 MB as BC7 with its
+mips, 85 MB as RGBA8) goes up over a few frames, a row range at a time, with the original drawn
+until the last range lands. Before, the first replacement of a frame was uploaded whole on the
+presenting thread whatever its size (LM measured 0.7-3 s stalls with a 4K pack). Mip levels
+authored for another texture size are reported once with the file and sizes, then counted (one
+summary line at shutdown, Aurora **0251**) instead of one warning per level.
+
 ## For pack makers: dumping
 
 F1 > Visuals > Texture packs > For pack makers > **Dump textures** writes every texture the game
@@ -106,7 +114,19 @@ either emulator).
 - `CF_TEXPACKS=0|1` master switch
 - `CF_TEXDUMP=1|<dir>` dump from the start (into `<dir>`)
 - `CF_TEXPACK_LOG=<s>` the `[mem] texture packs:` line every s seconds (1 = 5 s) and an Aurora info
-  line for the first use of each replacement (`texture_replacement: using <file> for <key>`)
+  line for the first use of each replacement (`texture_replacement: using <file> for <key>`), plus a
+  `[texpack]` line for the interval (Aurora 0248):
+
+  ```
+  [texpack] 5.0 s: 9 published, worst frame 12.0 MB in 0.5 ms, 7 frames over the 12 MB budget,
+      3 queued + 1.1 MB in flight, 18.0 MB published (3.6 MB/s), 0 evicted
+  ```
+
+  replacements fully uploaded, the worst single frame's upload (bytes and time on the presenting
+  thread), frames that ended with publishing still to do (the budget holding back a large
+  texture), replacements decoded and waiting, bytes left of the one being written, the total
+  published and its rate, replacements released by the memory budget. `worst frame` stays at or
+  under 12 MB.
 - `CF_TEXPACK_AT=<frame>:<action>[,...][;<frame>:...]` at guest frames: `reload`, `on`, `off`,
   `dump`, `nodump`, `budget=<MB>`, `pack=<folder>:<0|1>`, `top=<folder>` (live changes as the menu
   makes them)

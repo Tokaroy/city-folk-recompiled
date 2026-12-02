@@ -220,10 +220,10 @@ index a82e721..b0f0aef 100644
                         const std::function<void(const gx::PipelineConfig&, uint8_t targets)>& emit) noexcept;
  
 diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
-index 44ae234..4e01b0e 100644
+index 359519d..1063537 100644
 --- a/lib/gfx/pipeline_cache.cpp
 +++ b/lib/gfx/pipeline_cache.cpp
-@@ -129,6 +129,7 @@ struct PendingPipeline {
+@@ -130,6 +130,7 @@ struct PendingPipeline {
    NewPipelineCallback create;
    bool precache = false; // queued by background precaching (rebuild_pipeline_cache)
    bool rebuild = false;  // 0217: queued by a rebuild (counted in g_rebuildPending)
@@ -231,7 +231,7 @@ index 44ae234..4e01b0e 100644
  };
  
  enum class CacheWriteOp : uint8_t {
-@@ -222,6 +223,17 @@ void pipeline_mem_stats(AuroraMemStats& out) noexcept {
+@@ -223,6 +224,17 @@ void pipeline_mem_stats(AuroraMemStats& out) noexcept {
  static std::deque<PendingPipeline> g_pipelineQueue;
  static std::deque<PendingPipeline> g_backgroundPipelineQueue;
  static absl::flat_hash_set<PipelineRef> g_pendingPipelines;
@@ -249,7 +249,7 @@ index 44ae234..4e01b0e 100644
  static std::atomic_bool g_gpuCachePrunePending = false;
  static bool g_gpuCachePruneArmed = false; // prune once the first full rebuild has been queued
  
-@@ -520,10 +532,42 @@ enum class PipelinePriority {
+@@ -521,10 +533,42 @@ enum class PipelinePriority {
    Background, // cache warmup
    Normal,     // async skip draw
    Blocking,   // block until compiled
@@ -293,7 +293,7 @@ index 44ae234..4e01b0e 100644
      return;
    }
  
-@@ -556,6 +600,15 @@ static std::optional<PendingPipeline> take_pending_pipeline(PipelineRef hash) {
+@@ -557,6 +601,15 @@ static std::optional<PendingPipeline> take_pending_pipeline(PipelineRef hash) {
      return pending;
    }
  
@@ -309,7 +309,7 @@ index 44ae234..4e01b0e 100644
    return std::nullopt;
  }
  
-@@ -653,12 +706,20 @@ static PipelineRef find_pipeline_impl(PipelineRef runtimeKey, NewPipelineCallbac
+@@ -662,12 +715,20 @@ static PipelineRef find_pipeline_impl(PipelineRef runtimeKey, NewPipelineCallbac
        } else {
          // 0221: a draw needs a pipeline that is still compiling (precached or not): keep its config
          // for a skipped-draw warning.
@@ -333,7 +333,7 @@ index 44ae234..4e01b0e 100644
      } else if (!g_hasPipelineThread && (blocking || g_pipelinesPerFrame < BuildPipelinesPerFrame)) {
        if (priority != PipelinePriority::Background) {
          ++g_demandCreated;
-@@ -675,12 +736,17 @@ static PipelineRef find_pipeline_impl(PipelineRef runtimeKey, NewPipelineCallbac
+@@ -684,12 +745,17 @@ static PipelineRef find_pipeline_impl(PipelineRef runtimeKey, NewPipelineCallbac
            .create = std::move(cb),
            .precache = priority == PipelinePriority::Background,
            .rebuild = priority == PipelinePriority::Background && g_inRebuild,
@@ -351,7 +351,7 @@ index 44ae234..4e01b0e 100644
        } else {
          // A draw needs a pipeline nothing precached: a gap in the precache list.
          ++g_demandCreated;
-@@ -696,6 +762,9 @@ static PipelineRef find_pipeline_impl(PipelineRef runtimeKey, NewPipelineCallbac
+@@ -705,6 +771,9 @@ static PipelineRef find_pipeline_impl(PipelineRef runtimeKey, NewPipelineCallbac
        case PipelinePriority::Background:
          g_backgroundPipelineQueue.emplace_back(std::move(pending));
          break;
@@ -361,7 +361,7 @@ index 44ae234..4e01b0e 100644
        case PipelinePriority::Normal:
          g_pipelineQueue.emplace_back(std::move(pending));
          break;
-@@ -1696,6 +1765,10 @@ static CompiledPipeline create_pending(PendingPipeline& pending) {
+@@ -1710,6 +1779,10 @@ static CompiledPipeline create_pending(PendingPipeline& pending) {
    if (pending.rebuild) {
      --g_rebuildPending;
    }
@@ -372,7 +372,7 @@ index 44ae234..4e01b0e 100644
    return result;
  }
  
-@@ -1719,28 +1792,46 @@ static void pipeline_worker(uint32_t index) {
+@@ -1733,28 +1806,46 @@ static void pipeline_worker(uint32_t index) {
          }
          // Several workers share the queues: always re-check under the lock.
          g_pipelineQueueCv.wait(lock, [index] {
@@ -424,7 +424,7 @@ index 44ae234..4e01b0e 100644
      }
      if (!g_hasPipelineThread) {
        g_pipelinesPerFrame += std::max(1u, pipelineCount);
-@@ -1783,6 +1874,8 @@ static bool wait_for_pending_pipeline(PipelineRef ref, CompiledPipeline& out) {
+@@ -1797,6 +1888,8 @@ static bool wait_for_pending_pipeline(PipelineRef ref, CompiledPipeline& out) {
        auto pending = std::move(*bit);
        g_backgroundPipelineQueue.erase(bit);
        g_pipelineQueue.emplace_front(std::move(pending));
@@ -433,7 +433,7 @@ index 44ae234..4e01b0e 100644
      }
      g_pipelineQueueCv.notify_one();
      g_pipelineReadyCv.wait(lock, [=] { return g_pipelines.contains(ref) || g_pipelineThreadEnd; });
-@@ -1942,7 +2035,27 @@ PipelineRef find_pipeline(const clear::PipelineConfig& config, const RenderTarge
+@@ -1956,7 +2049,27 @@ PipelineRef find_pipeline(const clear::PipelineConfig& config, const RenderTarge
  }
  
  static void queue_gx_variants(const gx::PipelineConfig& recorded, uint32_t accuracy, uint32_t enhBits,
@@ -460,9 +460,9 @@ index 44ae234..4e01b0e 100644
 +static std::optional<uint64_t> g_completeLayout;
 +static uint64_t combo_key(uint32_t accuracy, uint32_t bits) { return (uint64_t(accuracy) << 32) | bits; }
  
- PipelineRef find_pipeline(const gx::PipelineConfig& drawConfig, const RenderTargetLayout& layout) {
-   // 0217: pipelines are keyed (and built) by the canonical config.
-@@ -1954,6 +2067,10 @@ PipelineRef find_pipeline(const gx::PipelineConfig& drawConfig, const RenderTarg
+ // 0245: bumped in shutdown_pipeline_cache, directly before g_pipelines.clear() - the only place a
+ // pipeline is dropped - so a memo entry filled against the old set cannot be used after it.
+@@ -2034,6 +2147,10 @@ static PipelineRef find_canonical_gx_pipeline(const gx::PipelineConfig& config,
      // A config the precache did not know: queue the variants it leads to under the current
      // settings now (compiled while this one is), instead of one more miss for each later.
      queue_gx_variants(config, gx::g_accuracyFlags.load(std::memory_order_relaxed), enhanced::precache_bits(), nullptr);
@@ -471,9 +471,9 @@ index 44ae234..4e01b0e 100644
 +      queue_gx_variants(config, g_standbyQueuedAcc.load(), g_standbyQueuedBits.load(), nullptr, PipelinePriority::Standby);
 +    }
    }
-   return ref;
- }
-@@ -1999,7 +2116,7 @@ static gx::PipelineConfig adjust_accuracy(const gx::PipelineConfig& config, uint
+   if (entry != nullptr) {
+     entry->layoutKey = layout.key;
+@@ -2099,7 +2216,7 @@ static gx::PipelineConfig adjust_accuracy(const gx::PipelineConfig& config, uint
  // from the recorded configs at every rebuild, so any combination of settings is covered by one
  // list recorded with any settings. `seen` (optional) skips configs already queued this rebuild.
  static void queue_gx_variants(const gx::PipelineConfig& recorded, uint32_t accuracy, uint32_t enhBits,
@@ -482,7 +482,7 @@ index 44ae234..4e01b0e 100644
    static thread_local RenderTargetLayout scene, offscreen;
    static thread_local uint64_t sceneKey = UINT64_MAX;
    if (const auto s = scene_render_target_layout(); s.key != sceneKey) {
-@@ -2042,26 +2159,26 @@ static void queue_gx_variants(const gx::PipelineConfig& recorded, uint32_t accur
+@@ -2142,26 +2259,26 @@ static void queue_gx_variants(const gx::PipelineConfig& recorded, uint32_t accur
        return;
      }
      if (targets & enhanced::PrecacheDepthTarget) {
@@ -515,7 +515,7 @@ index 44ae234..4e01b0e 100644
      }
    }
    enhanced::precache_variants(base, enhBits, [&](const gx::PipelineConfig& v, uint8_t targets) {
-@@ -2077,6 +2194,68 @@ static void queue_gx_variants(const gx::PipelineConfig& recorded, uint32_t accur
+@@ -2177,6 +2294,68 @@ static void queue_gx_variants(const gx::PipelineConfig& recorded, uint32_t accur
    });
  }
  
@@ -584,7 +584,7 @@ index 44ae234..4e01b0e 100644
  void rebuild_pipeline_cache() {
    ZoneScoped;
    const auto scene = scene_render_target_layout();
-@@ -2170,6 +2349,12 @@ void initialize_pipeline_cache() {
+@@ -2270,6 +2449,12 @@ void initialize_pipeline_cache() {
      g_boostWorkers =
          std::max(threads, std::min(std::max(std::thread::hardware_concurrency(), 2u) - 1, 16u));
      g_activeWorkers = threads;
@@ -597,7 +597,7 @@ index 44ae234..4e01b0e 100644
      for (uint32_t i = 0; i < g_boostWorkers; ++i) {
        g_pipelineThreads.emplace_back(pipeline_worker, i);
      }
-@@ -2222,6 +2407,12 @@ void shutdown_pipeline_cache() {
+@@ -2325,6 +2510,12 @@ void shutdown_pipeline_cache() {
    g_pipelineLayoutKey.reset();
    g_pipelineQueue.clear();
    g_backgroundPipelineQueue.clear();
@@ -610,7 +610,7 @@ index 44ae234..4e01b0e 100644
    g_pendingPipelines.clear();
  
    queuedPipelines = 0;
-@@ -2247,7 +2438,8 @@ void begin_pipeline_frame() {
+@@ -2350,7 +2541,8 @@ void begin_pipeline_frame() {
      bool idle;
      {
        std::lock_guard lock{g_pipelineMutex};
@@ -620,7 +620,7 @@ index 44ae234..4e01b0e 100644
      }
      if (idle) {
        gx::release_shader_module_cache();
-@@ -2258,6 +2450,20 @@ void begin_pipeline_frame() {
+@@ -2361,6 +2553,20 @@ void begin_pipeline_frame() {
        g_rebuildEnhBits != enhanced::precache_bits()) {
      rebuild_pipeline_cache();
    }
@@ -641,7 +641,7 @@ index 44ae234..4e01b0e 100644
  }
  
  void end_pipeline_frame() {
-@@ -2861,6 +3067,9 @@ void aurora_pipeline_cache_get_stats(AuroraPipelineStats* out) {
+@@ -2964,6 +3170,9 @@ void aurora_pipeline_cache_get_stats(AuroraPipelineStats* out) {
    out->seeded = g_seeded.load(std::memory_order_relaxed);
    out->droppedDraws = g_droppedDraws.load(std::memory_order_relaxed);
    out->rebuildPending = g_rebuildPending.load(std::memory_order_relaxed);
@@ -651,7 +651,7 @@ index 44ae234..4e01b0e 100644
    // 0226
    const auto cache = aurora::webgpu::cache_stats();
    out->blobHits = cache.hits;
-@@ -2883,6 +3092,36 @@ void aurora_pipeline_cache_get_stats(AuroraPipelineStats* out) {
+@@ -2986,6 +3195,36 @@ void aurora_pipeline_cache_get_stats(AuroraPipelineStats* out) {
  
  void aurora_pipeline_cache_set_log(bool enabled) { g_pipelineLog = enabled; }
  
@@ -689,7 +689,7 @@ index 44ae234..4e01b0e 100644
  
  void aurora_pipeline_cache_set_threads(uint32_t threads) { g_requestedThreads = std::min(threads, 32u); }
 diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
-index 376deda..85eb2a0 100644
+index e722a29..1de4719 100644
 --- a/lib/gx/pipeline.cpp
 +++ b/lib/gx/pipeline.cpp
 @@ -9,6 +9,7 @@
@@ -700,7 +700,7 @@ index 376deda..85eb2a0 100644
  #include <aurora/mem_stats.h>
  #include <tracy/Tracy.hpp>
  
-@@ -42,15 +43,29 @@ void clear_shader_module_cache() noexcept {
+@@ -40,15 +41,29 @@ void clear_shader_module_cache() noexcept {
  }
  
  // 0250: drops the cached modules (released outside the lock), when there are any.

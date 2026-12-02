@@ -44,6 +44,9 @@ constexpr double kPi = 3.14159265358979323846;
 
 class Resampler {
 public:
+    // Widest layout the output can ask for (7.1): outPushGuestBlock picks 2, 6 or 8 channels.
+    static constexpr int kMaxChannels = 8;
+
     void configure(double inRate, double outRate, int channels) {
         if (inRate == mIn && outRate == mOut && channels == mCh) return;
         mIn = inRate;
@@ -96,12 +99,17 @@ public:
             const float* h0 = &mTable[size_t(ph) * kTaps];
             const float* h1 = h0 + kTaps;
             const float* x = &mHist[(i0 - (kZero - 1)) * mCh];
-            const size_t o = out.size();
-            out.resize(o + mCh, 0.0f);
+            // One accumulator per channel rather than a read-modify-write of the output vector: x and
+            // the output can alias as far as the compiler knows, so the partial sums stay in
+            // registers. Same products, same order of additions (from LM).
+            float acc[kMaxChannels] = {};
             for (int j = 0; j < kTaps; j++) {
                 const float h = h0[j] + (h1[j] - h0[j]) * a;
-                for (int c = 0; c < mCh; c++) out[o + c] += h * x[j * mCh + c];
+                for (int c = 0; c < mCh; c++) acc[c] += h * x[j * mCh + c];
             }
+            const size_t o = out.size();
+            out.resize(o + mCh, 0.0f);
+            for (int c = 0; c < mCh; c++) out[o + c] = acc[c];
             mPos += mStep;
         }
         // Drop the input no future output needs.

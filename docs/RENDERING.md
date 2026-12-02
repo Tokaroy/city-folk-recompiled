@@ -460,6 +460,84 @@ slots were not singled out (the house showed no hitches beyond the room load). S
 agents' game instances ran during most runs (GPU at 100 %), which inflates "Staging copies" and
 "Mask copy to buffer" to 1-3 ms and the intervals into the hundreds; compare A/B pairs only.
 
+## Engine improvements from LM 1.1.7 (2026-12-01, branch lm117-backport)
+
+LM 1.1.7's engine work (community PRs #54-#61 and LM issue #39; docs/BACKPORT.md "Taken from LM /
+SMS") ported here. Aurora patches under LM's own names (the 0239-0253 numbers are free in our
+series, which keeps LM's files identical): **0239** the UI drawn in the present pass (no second
+full-window load/store pass), **0240** one hashed pipeline lookup per draw (the draw's ShaderInfo
+is reused for canonicalisation), **0241** one TLS lookup per FIFO word, **0242** the game frame
+resampled straight into the present pass (no window-sized intermediate), **0243** the 6-bit EFB
+resolve quantizes into its own scratch for a copy that is the last reader of the colour (Clear
+instead of Load; a depth-copy pass followed by a full clear discards its colour), **0244** the
+texture-object cache visited by the frame each entry's check is due instead of a full walk,
+**0245** a per-thread memo of the draw's canonical config -> pipeline (exact byte compare + layout
+key + epoch), **0248** texture-pack publishing within a 12 MB per-frame budget (row ranges over
+frames, cache entry after the last range), **0249** passes / commands / draws per frame on the
+`AURORA_GPU_PROFILE` line, **0250** LM's rebased copy (comment text only), **0251** one pack mip-size
+warning + a shutdown summary, **0252** stubs for Aurora's own tests, **0253** texture coordinates
+read beyond `numTexGens` read texcoord 0 in its own texel units (see below). Ours adjusted: **0300**
+and **0550** (new context only), **0305** rewritten (0244 needs the sweep every frame; only the TLUT
+object walk is still thinned to every 32 frames: with the old 0305 31 of 32 of 0244's ring buckets
+were never visited, so texture objects would never have been evicted).
+
+Port side: the vertex layout per format is cached against a layout version (`gx::vtxLayoutVersion`;
+here the display lists' LOAD_CP_REG layout writes (`gx::cpRegWrite`) and the mirror's restore after
+a list is stepped over bump it too, only when the layout really changes; A/B `CF_VTX_LAYOUT_CACHE=0`),
+snapshot buffers reserved ahead, the interpolation tapes' per-patch arrays pooled, generation-stamped
+pairing tables (our own `OccTable` stays for occurrences and `byKey`/`seenB`), one `drawCentre` and
+at most one extra `blendableWorld` per member, the instance policies in one record per group;
+GXColor read as one word; `CF_GX_AUDIT` read once (logic-op blend modes no longer walk the guest
+stack); resampler accumulators in registers (same additions in the same order); `[texpack]` line;
+the hang watchdog quiet after a normal quit; `CF_MODULE_OPT=-O3` A/B for the game module
+(module key includes the level). Not taken: LM's pacing changes (#58's refresh hold, "Match window
+in points"), the audio side-data lock (no guest-thread side-data path here).
+
+**Texcoords beyond `numTexGens` (0253).** LM measured in Dolphin (checkerboard Gecko codes on its
+Mario painting) that a stage reading a coordinate at or beyond `numTexGens` gets texcoord 0 in its
+own texel units; Dolphin's shader generator substitutes texcoord 0 for such an index. City Folk had
+no rule of its own (it used 0015's default, "generated from its texgen"). The case occurs here:
+`texcoord 1 read beyond numTexGens 1` (src TEX0, identity matrix: Aurora's one-time log line) at the
+stage change of the warp to the beach (`beach_warp.txt`, first seen ~frame 5400, during the circle
+wipe), with default settings and with Enhanced lighting; not on the title / bus / town / house /
+plaza route. Main (0015's rule) and the branch (0253) give byte-identical dumps of frames 5400-5500,
+every 2 frames (51 of 51, a run pair in the same game state), so for this draw both rules give the
+same coordinate (TEX0 through the identity with equal scales). Kept as the accuracy rule, as in LM
+(`CF_TEXGEN_BEYOND=1` brings the 0015 rule back).
+
+**Checks** (USA, `user-town-clean`, scratch caches; agent scratch `lm117-backport/`):
+
+- Same-run determinism is limited (the game diverges between two runs of one build: Rover's
+  greeting, the player's idle animation, insects, the surf), and **the content of the pipeline
+  cache folder changes the game state**: the same exe on two cache folders gave different Rover
+  blinks in the bus, deterministically per folder (not a rendering difference: every Aurora file
+  restored to main gave the same result on that folder). Every A/B run below starts from a copy of
+  one reference cache.
+- Original 60, default settings, `perf_user_warp.txt` (town, house, plaza), dumps every 100 frames
+  3000-12500: main vs branch 47 of 96 identical, two main runs 5 of 96; main vs branch identical
+  through 3000-9200 except player-pose / insect regions of 16 frames, then the walk diverged (as
+  main vs main from 3800).
+- Enhanced lighting Ultra + Enhanced world, `beach_warp.txt`, `CF_WFX_FREEZE=1`, every 100 frames
+  4000-7600: best main-vs-branch pair 25 of 37 identical (town, warp, the beach and its water up to
+  frame 6300 and 6600), best main-vs-main pair 13 of 37.
+- 6-bit blending off: bus frames identical; texture pack (176 recoloured textures, 6 at 2048 px):
+  every replacement used, 7 of 9 dumps identical to main, `[texpack]` worst frame 4.1 MB.
+- Fresh shader cache, default settings: 2178 pipelines held for, 0 MISS, 0 demand-created on main
+  and branch (hold 23.5 / 24.1 s cold).
+- Interpolation (120 target, `CF_MATCH_JUDGE`, `perf_user_warp.txt`): 0 visible defects on main and
+  branch; note the off-screen window presented only ~59 fps here (governor "limited"), so the
+  in-between paths were exercised lightly. `CF_INTERP_TEST` dumps diverged by game state in every
+  pair, main vs main included.
+- CPU / GPU per frame (`--window 3840x2160`, 120 target, Enhanced lighting Ultra + world,
+  `[perf]` medians averaged, two runs each, back to back on an otherwise idle PC; the off-screen
+  window presented ~59 fps on this display; GPU busy 1.6-2.2 ms/frame in the profile, so the
+  render size was likely capped by the display): host 3.00 / 2.85 ms main, 2.90 / 2.85 branch; render
+  worker 1.40 / 1.35 main, 1.35 / 1.30 branch; GPU median 6.45 all four. The LM gains were measured on
+  macOS (TLS, a Retina present path); on this Windows PC they are within the noise.
+- Memory: private bytes flat (default route 2266 -> 2285 MB over 4 min, main 2276 -> 2322); the
+  `[mem]` texture-object curve follows main's (0244 evicts on the same frames: 59573 / 60493 at the
+  end, 17983 / 17814 after the house).
+
 ## The once-a-minute freeze (2026-11-04, branch mem-hitch)
 
 User report (4K/120, Enhanced lighting Ultra, own town): `hitches 1` in every `[perf]` line,

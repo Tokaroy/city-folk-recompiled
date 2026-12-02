@@ -53,6 +53,11 @@ bool vtxAttrFormat(int fmt, int attr, unsigned char& cnt, unsigned char& type, u
 // A CP register write found in a display list or raw FIFO data (LOAD_CP_REG): VCD (0x50, 0x60) and
 // VAT (0x70-0x9F) update the layout above (NW4R g3d sets its shapes' layout in display lists).
 void cpRegWrite(unsigned char reg, unsigned int value);
+// Changes exactly when vtxAttrSize/vtxDesc can answer something else (a GXClearVtxDesc,
+// GXSetVtxDesc* / GXSetVtxAttrFmt* HLE, a cpRegWrite or a restore of the mirror that changes the
+// shadowed state; writing a value already shadowed does not change it), so their results can be
+// cached against it (interp_vtx.cpp).
+unsigned int vtxLayoutVersion();
 // An active TEV stage samples an EFB copy.
 bool samplesCopy();
 }  // namespace recomp::gx

@@ -51,7 +51,14 @@ bool sInDisplayList = false;  // GXBeginDisplayList..GXEndDisplayList: everythin
 // Fast-forward (skip.cpp): a frame that is not shown sends no draws or copies.
 bool dropDraw() { return gx::g_discardDraws && !sInDisplayList; }
 
-GXColor color(u32 p) { return GXColor{u8(rd8(p)), u8(rd8(p + 1)), u8(rd8(p + 2)), u8(rd8(p + 3))}; }
+// One big-endian word (R,G,B,A) instead of four byte reads, for every colour and fog register the
+// game sets.
+GXColor color(u32 p) {
+    const u32 v = rd32(p);
+    return GXColor{u8(v >> 24), u8(v >> 16), u8(v >> 8), u8(v)};
+}
+// CF_GX_AUDIT=1 (test aid, read once): see gxAudit.
+const bool sGxAuditOn = [] { const char* e = std::getenv("CF_GX_AUDIT"); return e && e[0] == '1'; }();
 f32 farg(const Ctx& c, int n) { return f32(c.f[n]); }
 
 template <int R, int C>
@@ -346,12 +353,40 @@ struct VatEntry {
 };
 u8 sDesc[GX_VA_MAX_ATTR] = {};           // GXAttrType per attribute
 VatEntry sVat[GX_MAX_VTXFMT][GX_VA_MAX_ATTR];
+// Bumped when a write to sDesc/sVat changes what vtxAttrSize/vtxDesc answer (gx::vtxLayoutVersion,
+// gx_bridge.h; interp_vtx.cpp caches the layout per format against it). Writing the value already
+// shadowed must not bump it: shapes set the same descriptors and formats again and again (GX calls
+// and display lists' LOAD_CP_REG alike), and a bump per write would rebuild all 17 attributes per
+// draw. Every writer of sDesc/sVat goes through setDesc/setVat, cpRegWrite or layoutWritten.
+u32 sVtxLayoutVersion = 0;
+bool operator==(const VatEntry& a, const VatEntry& b) { return a.cnt == b.cnt && a.type == b.type && a.frac == b.frac; }
+// After a block write of the mirror (a display list's CP writes, a restore): bump the version when
+// the layout differs from `descBefore`/`vatBefore`.
+void layoutWritten(const u8* descBefore, const VatEntry* vatBefore) {
+    if (std::memcmp(descBefore, sDesc, sizeof(sDesc)) != 0 ||
+        !std::equal(vatBefore, vatBefore + GX_MAX_VTXFMT * GX_VA_MAX_ATTR, &sVat[0][0]))
+        sVtxLayoutVersion++;
+}
 u32 sPosArray = 0, sPosStride = 0;
 f32 sPosMtx[10][3][4];
 bool sPosMtxValid[10] = {};
 u32 sCurPosMtx = 0;
 
 int attrSlot(u32 attr) { return attr == GX_VA_NBT ? GX_VA_NRM : attr < GX_VA_MAX_ATTR ? int(attr) : -1; }
+void setDesc(u32 attr, u8 type) {
+    const int a = attrSlot(attr);
+    if (a < 0 || sDesc[a] == type) return;
+    sDesc[a] = type;
+    sVtxLayoutVersion++;
+}
+void setVat(u32 fmt, u32 attr, u8 cnt, u8 type, u8 frac) {
+    const int a = attrSlot(attr);
+    if (a < 0 || fmt >= GX_MAX_VTXFMT) return;
+    VatEntry& v = sVat[fmt][a];
+    if (v.cnt == cnt && v.type == type && v.frac == frac) return;
+    v = {cnt, type, frac};
+    sVtxLayoutVersion++;
+}
 
 int compSize(u8 type) { return type <= GX_S8 ? 1 : type <= GX_S16 ? 2 : 4; }
 
@@ -589,9 +624,24 @@ bool gx::samplesCopy() {
     return false;
 }
 u8 gx::vtxDesc(int attr) { return attr < GX_VA_MAX_ATTR ? sDesc[attr] : 0; }
+u32 gx::vtxLayoutVersion() { return sVtxLayoutVersion; }
 void gx::cpRegWrite(u8 reg, u32 v) {
     const auto bits = [&](int lo, int n) { return u8((v >> lo) & ((1u << n) - 1)); };
     const u32 fmt = reg & 7;
+    // The version moves only when the write changes the layout (sVtxLayoutVersion).
+    u8 descBefore[GX_VA_MAX_ATTR];
+    VatEntry vatBefore[GX_VA_MAX_ATTR];
+    std::memcpy(descBefore, sDesc, sizeof(sDesc));
+    std::copy(sVat[fmt], sVat[fmt] + GX_VA_MAX_ATTR, vatBefore);
+    struct Bump {
+        u32 fmt;
+        const u8* desc;
+        const VatEntry* vat;
+        ~Bump() {
+            if (std::memcmp(desc, sDesc, sizeof(sDesc)) != 0 || !std::equal(vat, vat + GX_VA_MAX_ATTR, sVat[fmt]))
+                sVtxLayoutVersion++;
+        }
+    } bump{fmt, descBefore, vatBefore};
     switch (reg & 0xF0) {
     case 0x50:  // VCD low: matrix indices (1 bit: direct or none), position, normal, colours
         sDesc[GX_VA_PNMTXIDX] = bits(0, 1);
@@ -741,7 +791,9 @@ void gx::applyAccuracySettings() {
     // changes while online").
     sRequestedAccuracy = flags;
     // CF_TEXGEN_BEYOND=0|1|2 (test aid): what a stage reads from a texcoord beyond GXSetNumTexGens
-    // ((0,0) / generated from its texgen (default, the console's behaviour) / texcoord 0).
+    // ((0,0) / generated from its texgen (Aurora 0015, before LM 1.1.7) / texcoord 0 in its own texel
+    // units (default, Aurora 0253: what Dolphin does, measured by LM; docs/RENDERING.md "Engine
+    // improvements from LM 1.1.7")).
     static const int sBeyond = [] {
         const char* e = std::getenv("CF_TEXGEN_BEYOND");
         if (e) GXSetAuroraTexGenBeyondCount(u32(std::atoi(e)));
@@ -1429,11 +1481,7 @@ void beforeGxCall(const Ctx& c) {
 // GX state audit (CF_GX_AUDIT=1): logs each distinct argument combination of the state calls
 // that matter for hardware accuracy (copy filter, gamma, fog, lights, LOD...), once.
 static void gxAudit(const char* fmt, ...) {
-    static const bool on = [] {
-        const char* e = std::getenv("CF_GX_AUDIT");
-        return e && e[0] == '1';
-    }();
-    if (!on) return;
+    if (!sGxAuditOn) return;
     char buf[512];
     va_list ap;
     va_start(ap, fmt);
@@ -1484,11 +1532,14 @@ GXHLE(GXInvalidateTexAll) { GXInvalidateTexAll(); }
 // --- vertex format ----------------------------------------------------------------
 
 GXHLE(GXClearVtxDesc) {
-    std::memset(sDesc, 0, sizeof(sDesc));
+    if (std::any_of(sDesc, sDesc + GX_VA_MAX_ATTR, [](u8 d) { return d != 0; })) {
+        std::memset(sDesc, 0, sizeof(sDesc));
+        sVtxLayoutVersion++;
+    }
     GXClearVtxDesc();
 }
 GXHLE(GXSetVtxDesc) {
-    if (const int a = attrSlot(c.r[3]); a >= 0) sDesc[a] = u8(c.r[4]);
+    setDesc(c.r[3], u8(c.r[4]));
     GXSetVtxDesc(GXAttr(c.r[3]), GXAttrType(c.r[4]));
 }
 GXHLE(GXSetVtxDescv) {
@@ -1497,7 +1548,7 @@ GXHLE(GXSetVtxDescv) {
     for (u32 p = c.r[3]; n < 31; p += 8) {
         list[n].attr = GXAttr(rd32(p));
         list[n].type = GXAttrType(rd32(p + 4));
-        if (const int a = attrSlot(list[n].attr); a >= 0) sDesc[a] = u8(list[n].type);
+        setDesc(list[n].attr, u8(list[n].type));
         if (list[n++].attr == GX_VA_NULL) break;
     }
     list[n - 1].attr = GX_VA_NULL;
@@ -1509,8 +1560,7 @@ GXHLE(GXGetVtxDesc) {
     wr32(c.r[4], u32(t));
 }
 GXHLE(GXSetVtxAttrFmt) {
-    if (const int a = attrSlot(c.r[4]); a >= 0 && c.r[3] < GX_MAX_VTXFMT)
-        sVat[c.r[3]][a] = {u8(c.r[5]), u8(c.r[6]), u8(c.r[7])};
+    setVat(c.r[3], c.r[4], u8(c.r[5]), u8(c.r[6]), u8(c.r[7]));
     GXSetVtxAttrFmt(GXVtxFmt(c.r[3]), GXAttr(c.r[4]), GXCompCnt(c.r[5]), GXCompType(c.r[6]), u8(c.r[7]));
 }
 GXHLE(GXSetVtxAttrFmtv) {
@@ -1518,8 +1568,7 @@ GXHLE(GXSetVtxAttrFmtv) {
     int n = 0;
     for (u32 p = c.r[4]; n < 31; p += 16) {
         list[n] = {GXAttr(rd32(p)), GXCompCnt(rd32(p + 4)), GXCompType(rd32(p + 8)), u8(rd8(p + 12))};
-        if (const int a = attrSlot(list[n].attr); a >= 0 && c.r[3] < GX_MAX_VTXFMT)
-            sVat[c.r[3]][a] = {u8(list[n].cnt), u8(list[n].type), list[n].frac};
+        setVat(c.r[3], list[n].attr, u8(list[n].cnt), u8(list[n].type), list[n].frac);
         if (list[n++].attr == GX_VA_NULL) break;
     }
     list[n - 1].attr = GX_VA_NULL;
@@ -1703,8 +1752,15 @@ bool convertListIndexed(const u8* p, u32 size) {
         }
         i += len;
     }
-    std::memcpy(sDesc, descSaved, sizeof(sDesc));
-    std::memcpy(sVat, vatSaved, sizeof(sVat));
+    {
+        u8 descNow[GX_VA_MAX_ATTR];
+        VatEntry vatNow[GX_MAX_VTXFMT][GX_VA_MAX_ATTR];
+        std::memcpy(descNow, sDesc, sizeof(sDesc));
+        std::memcpy(vatNow, sVat, sizeof(sVat));
+        std::memcpy(sDesc, descSaved, sizeof(sDesc));
+        std::memcpy(sVat, vatSaved, sizeof(sVat));
+        layoutWritten(descNow, &vatNow[0][0]);
+    }
     if (sListLoads.empty()) return false;
     sListCopy.insert(sListCopy.end(), p + copied, p + size);
     return true;
@@ -2414,7 +2470,9 @@ GXHLE(GXSetDither) {
 GXHLE(GXSetZCompLoc) {
     gxAudit("GXSetZCompLoc %u", c.r[3]); GXSetZCompLoc(GXBool(c.r[3])); }
 GXHLE(GXSetBlendMode) {
-    if (c.r[3] == GX_BM_LOGIC)  // logic ops: where the game uses them (Aurora 0026)
+    // Logic ops: where the game uses them (Aurora 0026). guestChain walks the guest stack and
+    // allocates, so it is only built when the audit is on.
+    if (c.r[3] == GX_BM_LOGIC && sGxAuditOn)
         gxAudit("GXSetBlendMode %u %u %u %u from %s", c.r[3], c.r[4], c.r[5], c.r[6], guestChain(c).c_str());
     else
         gxAudit("GXSetBlendMode %u %u %u %u", c.r[3], c.r[4], c.r[5], c.r[6]);

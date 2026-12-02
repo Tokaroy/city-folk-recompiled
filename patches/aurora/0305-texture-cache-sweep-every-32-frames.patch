@@ -1,16 +1,26 @@
+0305: walk the TLUT object caches every 32 frames instead of every frame
+
+The texture/TLUT object cache sweep (entries idle 600 frames) walked both caches whole every frame:
+~12% of the host thread with City Folk's caches at 120 fps (over 1 ms of an 8.3 ms frame). Since
+0244 (LM 1.1.7) the texture objects are visited by the frame their check is due (one ring bucket per
+frame, so the sweep itself has to run every frame); the TLUT object caches are still a full walk,
+which now runs every 32 frames and removes the same entries at most 32 frames later. Memory only:
+nothing drawn changes.
+
+diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
+index 005e7d3..5f7d555 100644
 --- a/lib/gx/texture.cpp
 +++ b/lib/gx/texture.cpp
-@@ -794,7 +794,12 @@
-   s_stats.publishBytes = streamingStats.publishBytes;
-   ++s_frameCount;
-   apply_pending_invalidations();
--  sweep_object_caches();
-+  // 0305: a full walk of every cached texture/TLUT object, which only drops entries idle for 600
-+  // frames, ran every frame: ~12% of the host thread with City Folk's caches at 120 fps (over 1 ms of
-+  // an 8.3 ms frame). Every 32 frames removes the same entries at most 32 frames later.
-+  if ((s_frameCount & 31) == 0) {
-+    sweep_object_caches();
-+  }
- }
+@@ -529,6 +529,12 @@ void sweep_object_caches() {
+     }
+   }
  
- void shutdown() noexcept {
++  // 0305: the TLUT object caches are still walked whole; every 32 frames instead of every frame
++  // removes the same entries at most 32 frames later. (The texture objects above are visited by
++  // their due frame since 0244, which must run every frame: one ring bucket per frame.)
++  if ((s_frameCount & 31) != 0) {
++    return;
++  }
+   for (auto cacheIt = s_tlutObjectCaches.begin(); cacheIt != s_tlutObjectCaches.end();) {
+     auto& cache = cacheIt->second;
+     for (auto it = cache.dynamicPaletteTextures.begin(); it != cache.dynamicPaletteTextures.end();) {
