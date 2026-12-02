@@ -158,6 +158,9 @@ function(cf_runtime_target tgt)
     elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_sources(${tgt} PRIVATE ${CMAKE_SOURCE_DIR}/src/port/glibc_compat.c)
         target_link_options(${tgt} PRIVATE -static-libstdc++)
+        # glibc 2.43's new float math versions: routed to the GLIBC_2.2.5 ones (glibc_compat.c).
+        target_link_options(${tgt} PRIVATE
+            "LINKER:--wrap=acosf,--wrap=asinf,--wrap=acoshf,--wrap=atanhf,--wrap=coshf,--wrap=sinhf,--wrap=log10f,--wrap=atan2f,--wrap=remainderf")
         target_link_libraries(${tgt} PRIVATE ${CMAKE_DL_LIBS})
     endif ()
 endfunction()
