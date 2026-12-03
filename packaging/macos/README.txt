@@ -1,7 +1,7 @@
 Animal Crossing: City Folk Recompiled - macOS (Apple silicon)
 ============================================================
 
-Discord: news, help and bug reports for all my projects: https://discord.gg/cM4chZtgh7
+Discord: news, help and bug reports for all my projects: https://discord.gg/fjvfqwpNtQ
 
 A native port of Animal Crossing: City Folk (Wii). No game data is included: the game is
 built on your Mac from your own disc the first time you start it.

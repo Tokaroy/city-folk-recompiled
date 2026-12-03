@@ -1,6 +1,6 @@
 # Animal Crossing: City Folk Recompiled
 
-**Discord:** news, help and bug reports for all my projects: https://discord.gg/cM4chZtgh7
+**Discord:** news, help and bug reports for all my projects: https://discord.gg/fjvfqwpNtQ
 
 A native PC port of **Animal Crossing: City Folk** (Wii; *Let's Go to the City* in Europe and Australia) for Windows, Linux and macOS. The game's PowerPC code is translated into C++ by a build-time recompiler and compiled for your computer, so it runs natively with no emulator. Wii system libraries are reimplemented (HLE), and graphics, audio and input run on the [Aurora](https://github.com/encounter/aurora) engine (WebGPU/Dawn + SDL3).
 
